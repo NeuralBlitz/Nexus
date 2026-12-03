@@ -3,9 +3,8 @@
 import express from 'express';
 import { createServer } from 'http';
 import { WebSocketServer } from 'ws';
-import { spawn } from 'child_process';
-import { runOpenCode } from './providers/opencode-runner.js';
 import { spawn, spawnSync } from 'child_process';
+import { runOpenCode } from './providers/opencode-runner.js';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import fs from 'fs';

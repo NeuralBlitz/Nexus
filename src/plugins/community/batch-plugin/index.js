@@ -55,6 +55,7 @@ class BatchProcessor {
     if (this.processing || this.buffer.length === 0) return;
     
     clearTimeout(this.timer);
+    this.timer = null;
     this.processing = true;
 
     const items = this.buffer.splice(0, this.options.size);
@@ -74,6 +75,7 @@ class BatchProcessor {
     if (this.buffer.length >= this.options.size) {
       return this.process();
     }
+    if (this.buffer.length && !this.timer) this.timer = setTimeout(() => this.process(), this.options.maxWait);
   }
 
   onProcess(fn) {
@@ -92,6 +94,7 @@ class BatchProcessor {
   clear() {
     this.buffer = [];
     clearTimeout(this.timer);
+    this.timer = null;
   }
 }
 

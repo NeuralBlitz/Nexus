@@ -3,6 +3,8 @@
 import express from 'express';
 import { createServer } from 'http';
 import { WebSocketServer } from 'ws';
+import { spawn } from 'child_process';
+import { runOpenCode } from './providers/opencode-runner.js';
 import { spawn, spawnSync } from 'child_process';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
@@ -10,6 +12,7 @@ import fs from 'fs';
 import https from 'https';
 import http from 'http';
 import apiRoutes, { attachContext } from './api/routes.js';
+import { mountNexusNetworkSecurity, requireSocketAuthorization, sendProtectedMessage } from './security/network-entry.js';
 import { getDatabase } from './persistence.js';
 import { getGitHub, getSlack, getWebhookManager, createWebhookMiddleware } from './integrations.js';
 import gitTool from './tools/git.js';
@@ -185,6 +188,7 @@ class OpenCodeProvider {
   }
 
   async complete(prompt, options = {}) {
+    return runOpenCode(prompt, options);
     return new Promise((resolve, reject) => {
       try {
         // Pass untrusted prompts as an argv element; never interpolate them into a shell.
@@ -346,14 +350,14 @@ function broadcast(data, agentId = null) {
       if (agentId) {
         // If client subscribes to all, send
         if (client.subscribeAll) {
-          client.send(msg);
+          sendProtectedMessage(browserSessions, client, msg);
         } else if (client.subscriptions && client.subscriptions.has(agentId)) {
-          client.send(msg);
+          sendProtectedMessage(browserSessions, client, msg);
         }
         // else skip
       } else {
         // System message, send to all
-        client.send(msg);
+        sendProtectedMessage(browserSessions, client, msg);
       }
     }
   });
@@ -368,27 +372,31 @@ app.use(express.json());
 app.use(express.static(join(rootDir, 'src/web/public')));
 
 const server = createServer(app);
-const wss = new WebSocketServer({ server });
+const wss = new WebSocketServer({ noServer: true });
+// Use one production-tested installation for both HTTP API and WS upgrades.
+const browserSessions = mountNexusNetworkSecurity(app, server, wss);
 
 // WebSocket handling
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, request) => {
+  ws.nexusRequest = request; // Associate upgrade credentials with all outbound messages.
   // Connection state
   ws.isAlive = true;
   ws.subscriptions = new Set(); // specific agent IDs, empty means subscribeAll
   ws.subscribeAll = true;
   
   log('Client connected', 'SYSTEM');
-  ws.send(JSON.stringify({ type: 'INIT', state, subscriptions: { subscribeAll: true, agents: [] } }));
+  sendProtectedMessage(browserSessions, ws, JSON.stringify({ type: 'INIT', state, subscriptions: { subscribeAll: true, agents: [] } }));
   
   // Heartbeat
   ws.on('pong', () => { ws.isAlive = true; });
   
   ws.on('message', async (msg) => {
+    if (!requireSocketAuthorization(browserSessions, request, ws)) return;
     try {
       const cmd = JSON.parse(msg);
       await handleCommand(ws, cmd);
     } catch (e) {
-      ws.send(JSON.stringify({ type: 'ERROR', error: e.message }));
+      sendProtectedMessage(browserSessions, ws, JSON.stringify({ type: 'ERROR', error: e.message }));
     }
   });
   
@@ -401,36 +409,36 @@ async function handleCommand(ws, cmd) {
   switch (cmd.type) {
     case 'EXECUTE':
       const result = await executeAgentTask(cmd.agent || 'NEXUS-1', cmd.task, cmd.provider);
-      ws.send(JSON.stringify({ type: 'RESULT', result }));
+      sendProtectedMessage(browserSessions, ws, JSON.stringify({ type: 'RESULT', result }));
       break;
       
     case 'EXECUTE_ALL':
       const results = await Promise.all(
         Object.keys(state.agents).map(id => executeAgentTask(id, cmd.task, cmd.provider))
       );
-      ws.send(JSON.stringify({ type: 'RESULTS', results }));
+      sendProtectedMessage(browserSessions, ws, JSON.stringify({ type: 'RESULTS', results }));
       break;
       
     case 'STREAM':
       const streamProvider = providers[cmd.provider] || providers.ollama;
-      ws.send(JSON.stringify({ type: 'STREAM_START' }));
+      sendProtectedMessage(browserSessions, ws, JSON.stringify({ type: 'STREAM_START' }));
       if (typeof streamProvider.stream === 'function') {
         for await (const chunk of streamProvider.stream(cmd.task)) {
-          ws.send(JSON.stringify({ type: 'STREAM_CHUNK', chunk }));
+          sendProtectedMessage(browserSessions, ws, JSON.stringify({ type: 'STREAM_CHUNK', chunk }));
         }
       } else {
         // Fallback to non-streaming
         const result = await streamProvider.complete(cmd.task);
-        ws.send(JSON.stringify({ type: 'STREAM_CHUNK', chunk: result.content }));
+        sendProtectedMessage(browserSessions, ws, JSON.stringify({ type: 'STREAM_CHUNK', chunk: result.content }));
       }
-      ws.send(JSON.stringify({ type: 'STREAM_END' }));
+      sendProtectedMessage(browserSessions, ws, JSON.stringify({ type: 'STREAM_END' }));
       break;
       
     case 'EXECUTE_STREAM':
       const agentId = cmd.agent || 'NEXUS-1';
       const agent = state.agents[agentId];
       if (!agent) {
-        ws.send(JSON.stringify({ type: 'ERROR', error: 'Agent not found' }));
+        sendProtectedMessage(browserSessions, ws, JSON.stringify({ type: 'ERROR', error: 'Agent not found' }));
         break;
       }
       agent.status = 'WORKING';
@@ -438,7 +446,7 @@ async function handleCommand(ws, cmd) {
       broadcast({ type: 'AGENT_UPDATE', agent: { id: agentId, ...agent } }, agentId);
       
       const agentStreamProvider = providers[cmd.provider] || providers.ollama;
-      ws.send(JSON.stringify({ type: 'STREAM_START', agent: agentId }));
+      sendProtectedMessage(browserSessions, ws, JSON.stringify({ type: 'STREAM_START', agent: agentId }));
       let fullContent = '';
       const startTime = Date.now();
       try {
@@ -467,21 +475,21 @@ async function handleCommand(ws, cmd) {
         agent.lastActive = Date.now();
         broadcast({ type: 'AGENT_UPDATE', agent: { id: agentId, ...agent } }, agentId);
         broadcast({ type: 'TASK_COMPLETE', agent: agentId, task: cmd.task, result }, agentId);
-        ws.send(JSON.stringify({ type: 'STREAM_END', agent: agentId }));
+        sendProtectedMessage(browserSessions, ws, JSON.stringify({ type: 'STREAM_END', agent: agentId }));
       } catch (error) {
         agent.status = 'ERROR';
         agent.currentTask = null;
         broadcast({ type: 'AGENT_UPDATE', agent: { id: agentId, ...agent } }, agentId);
-        ws.send(JSON.stringify({ type: 'ERROR', error: error.message }));
+        sendProtectedMessage(browserSessions, ws, JSON.stringify({ type: 'ERROR', error: error.message }));
       }
       break;
       
     case 'QUERY_OLLAMA':
-      ws.send(JSON.stringify({ type: 'OLLAMA_STATUS', online: false }));
+      sendProtectedMessage(browserSessions, ws, JSON.stringify({ type: 'OLLAMA_STATUS', online: false }));
       break;
       
     case 'GET_STATE':
-      ws.send(JSON.stringify({ type: 'STATE', state }));
+      sendProtectedMessage(browserSessions, ws, JSON.stringify({ type: 'STATE', state }));
       break;
       
     case 'GET_PROVIDERS':
@@ -490,7 +498,7 @@ async function handleCommand(ws, cmd) {
         enabled: p.enabled,
         online: true
       }));
-      ws.send(JSON.stringify({ type: 'PROVIDERS', providers: providerStatus }));
+      sendProtectedMessage(browserSessions, ws, JSON.stringify({ type: 'PROVIDERS', providers: providerStatus }));
       break;
       
     case 'SUBSCRIBE':
@@ -501,7 +509,7 @@ async function handleCommand(ws, cmd) {
         ws.subscribeAll = false;
         ws.subscriptions.add(cmd.agent);
       }
-      ws.send(JSON.stringify({ 
+      sendProtectedMessage(browserSessions, ws, JSON.stringify({ 
         type: 'SUBSCRIPTIONS', 
         subscriptions: { 
           subscribeAll: ws.subscribeAll, 
@@ -520,7 +528,7 @@ async function handleCommand(ws, cmd) {
           ws.subscribeAll = false; // no subscriptions
         }
       }
-      ws.send(JSON.stringify({ 
+      sendProtectedMessage(browserSessions, ws, JSON.stringify({ 
         type: 'SUBSCRIPTIONS', 
         subscriptions: { 
           subscribeAll: ws.subscribeAll, 
@@ -530,7 +538,7 @@ async function handleCommand(ws, cmd) {
       break;
       
     case 'LIST_SUBSCRIPTIONS':
-      ws.send(JSON.stringify({ 
+      sendProtectedMessage(browserSessions, ws, JSON.stringify({ 
         type: 'SUBSCRIPTIONS', 
         subscriptions: { 
           subscribeAll: ws.subscribeAll, 
@@ -541,7 +549,7 @@ async function handleCommand(ws, cmd) {
   }
 }
 
-// REST API - Mount new routes
+// HTTP and WS perimeter is installed above, before application endpoints.
 app.use('/api', attachContext(state, providers));
 app.use('/api', apiRoutes);
 
@@ -2382,7 +2390,7 @@ app.post('/api/v5/hubspot/deals', async (req, res) => {
 // STARTUP
 // ═══════════════════════════════════════════════════════════════════════════
 
-server.listen(CONFIG.port, '0.0.0.0', async () => {
+server.listen(CONFIG.port, process.env.NEXUS_HOST || '127.0.0.1', async () => {
   console.log('');
   console.log('╔═══════════════════════════════════════════════════════════════════════════╗');
   console.log('║                                                                       ║');
@@ -2468,6 +2476,7 @@ setInterval(() => {
 // Heartbeat interval
 setInterval(() => {
   wss.clients.forEach(ws => {
+    if (!requireSocketAuthorization(browserSessions, ws.nexusRequest, ws)) return;
     if (ws.isAlive === false) {
       ws.terminate();
       return;

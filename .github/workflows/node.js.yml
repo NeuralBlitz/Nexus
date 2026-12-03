@@ -32,6 +32,10 @@ jobs:
         cache: 'npm'
     - run: npm ci
     - run: npm run build --if-present
+    - run: node --test src/security/network-gate.test.js src/security/browser-session.test.js src/security/network-entry.test.js src/security/deployment-config.test.js src/providers/opencode-runner.test.js
     - run: node --test src/tools/bash.test.js
     - run: node --test src/tools/git.test.js
     - run: npm test
+    - name: Smoke-test the secured Nexus server (Node 22)
+      if: ${{ matrix.node-version == '22.x' }}
+      run: node scripts/smoke-server.mjs

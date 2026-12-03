@@ -211,15 +211,23 @@ await testModule('Code Sandbox', async () => {
   
   const sandbox = getCodeSandbox();
   
-  // Test simple JavaScript execution
-  const result = await sandbox.execute('1 + 1', { language: Language.JAVASCRIPT });
-  
-  if (!result.id) {
-    throw new Error('Execution should return result ID');
+  // Host interpreters are not OS isolated. The default must be fail-closed.
+  let denied = false;
+  try {
+    await sandbox.execute('1 + 1', { language: Language.JAVASCRIPT });
+  } catch (error) {
+    denied = /Nexus host code execution is disabled/.test(error.message);
   }
-  
-  console.log(`     - Sandbox created`);
-  console.log(`     - Execution ID: ${result.id.substring(0, 20)}...`);
+  if (!denied) throw new Error('Unisolated JavaScript execution must be denied');
+
+  // Passive parsing does not invoke the host code-execution subsystem.
+  const result = await sandbox.execute('{"status":"ok"}', { language: 'json' });
+  if (!result.id || result.status !== 'completed') {
+    throw new Error('Passive JSON parsing must remain operational');
+  }
+
+  console.log(`     - Code execution correctly denied by default`);
+  console.log(`     - Passive JSON parsing completed: ${result.id.substring(0, 20)}...`);
 });
 
 // Test 10: Knowledge Graph

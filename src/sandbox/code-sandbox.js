@@ -259,6 +259,8 @@ const DANGEROUS_CODE_PATTERNS = [
   /\basync\s+function/, /\bawait\s+/,
 ];
 
+import { assertHostExecutionAllowed } from './host-execution-policy.js';
+
 export class CodeSandbox extends EventEmitter {
   constructor(options = {}) {
     super();
@@ -389,6 +391,7 @@ export class CodeSandbox extends EventEmitter {
   }
 
   async executeJS(code, options = {}) {
+    assertHostExecutionAllowed(); // No OS isolation: deny by default.
     const result = new ExecutionResult({ language: 'javascript', code });
     result.memoryStart = process.memoryUsage().heapUsed;
     this.executions.set(result.id, result);
@@ -579,6 +582,7 @@ export class CodeSandbox extends EventEmitter {
   }
 
   async executePython(code, options = {}) {
+    assertHostExecutionAllowed(); // No OS isolation: deny by default.
     const result = new ExecutionResult({ language: 'python', code });
     result.memoryStart = process.memoryUsage().heapUsed;
     this.executions.set(result.id, result);
@@ -637,6 +641,7 @@ export class CodeSandbox extends EventEmitter {
   }
 
   async executePerl(code, options = {}) {
+    assertHostExecutionAllowed(); // No OS isolation: deny by default.
     const result = new ExecutionResult({ language: 'perl', code });
     result.memoryStart = process.memoryUsage().heapUsed;
     this.executions.set(result.id, result);
@@ -689,6 +694,7 @@ export class CodeSandbox extends EventEmitter {
   }
 
   async executeGo(code, options = {}) {
+    assertHostExecutionAllowed(); // No OS isolation: deny by default.
     const result = new ExecutionResult({ language: 'go', code });
     result.memoryStart = process.memoryUsage().heapUsed;
     this.executions.set(result.id, result);
@@ -763,6 +769,7 @@ export class CodeSandbox extends EventEmitter {
   }
 
   async executeC(code, options = {}) {
+    assertHostExecutionAllowed(); // No OS isolation: deny by default.
     const result = new ExecutionResult({ language: 'c', code });
     result.memoryStart = process.memoryUsage().heapUsed;
     this.executions.set(result.id, result);
@@ -837,6 +844,7 @@ export class CodeSandbox extends EventEmitter {
   }
 
   async executeCpp(code, options = {}) {
+    assertHostExecutionAllowed(); // No OS isolation: deny by default.
     const result = new ExecutionResult({ language: 'cpp', code });
     result.memoryStart = process.memoryUsage().heapUsed;
     this.executions.set(result.id, result);
@@ -911,6 +919,7 @@ export class CodeSandbox extends EventEmitter {
   }
 
   async executeRuby(code, options = {}) {
+    assertHostExecutionAllowed(); // No OS isolation: deny by default.
     const result = new ExecutionResult({ language: 'ruby', code });
     result.memoryStart = process.memoryUsage().heapUsed;
     this.executions.set(result.id, result);
@@ -963,6 +972,7 @@ export class CodeSandbox extends EventEmitter {
   }
 
   async executePHP(code, options = {}) {
+    assertHostExecutionAllowed(); // No OS isolation: deny by default.
     const result = new ExecutionResult({ language: 'php', code });
     result.memoryStart = process.memoryUsage().heapUsed;
     this.executions.set(result.id, result);
@@ -1015,6 +1025,7 @@ export class CodeSandbox extends EventEmitter {
   }
 
   async executeLua(code, options = {}) {
+    assertHostExecutionAllowed(); // No OS isolation: deny by default.
     const result = new ExecutionResult({ language: 'lua', code });
     result.memoryStart = process.memoryUsage().heapUsed;
     this.executions.set(result.id, result);
@@ -1067,6 +1078,7 @@ export class CodeSandbox extends EventEmitter {
   }
 
   async executeR(code, options = {}) {
+    assertHostExecutionAllowed(); // No OS isolation: deny by default.
     const result = new ExecutionResult({ language: 'r', code });
     result.memoryStart = process.memoryUsage().heapUsed;
     this.executions.set(result.id, result);
@@ -1119,6 +1131,7 @@ export class CodeSandbox extends EventEmitter {
   }
 
   async executeSQL(code, options = {}) {
+    assertHostExecutionAllowed(); // No OS isolation: deny by default.
     const result = new ExecutionResult({ language: 'sql', code });
     result.memoryStart = process.memoryUsage().heapUsed;
     this.executions.set(result.id, result);
@@ -1299,6 +1312,7 @@ export class CodeSandbox extends EventEmitter {
   }
 
   async executeRust(code, options = {}) {
+    assertHostExecutionAllowed(); // No OS isolation: deny by default.
     const result = new ExecutionResult({ language: 'rust', code });
     result.memoryStart = process.memoryUsage().heapUsed;
     this.executions.set(result.id, result);
@@ -1373,6 +1387,7 @@ export class CodeSandbox extends EventEmitter {
   }
 
   async executeTypeScript(code, options = {}) {
+    assertHostExecutionAllowed(); // No OS isolation: deny by default.
     const result = new ExecutionResult({ language: 'typescript', code });
     result.memoryStart = process.memoryUsage().heapUsed;
     this.executions.set(result.id, result);
@@ -1425,6 +1440,7 @@ export class CodeSandbox extends EventEmitter {
   }
 
   async executeBun(code, options = {}) {
+    assertHostExecutionAllowed(); // No OS isolation: deny by default.
     const result = new ExecutionResult({ language: 'bun', code });
     result.memoryStart = process.memoryUsage().heapUsed;
     this.executions.set(result.id, result);
@@ -1477,6 +1493,7 @@ export class CodeSandbox extends EventEmitter {
   }
 
   async executeBash(code, options = {}) {
+    assertHostExecutionAllowed(); // No OS isolation: deny by default.
     const result = new ExecutionResult({ language: 'bash', code });
     result.memoryStart = process.memoryUsage().heapUsed;
     this.executions.set(result.id, result);

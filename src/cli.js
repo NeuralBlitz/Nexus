@@ -7,6 +7,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
 import os from 'os';
+import { assertHostExecutionAllowed } from './sandbox/host-execution-policy.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2618,16 +2619,21 @@ async function cmdSandbox(args) {
       { lang: 'rust', aliases: 'rs', status: 'AVAILABLE', version: '1.x', features: 'Rust (compiled)' },
       { lang: 'bun', aliases: 'bun', status: 'ACTIVE', version: '1.x', features: 'Bun JS runtime' },
     ];
+    const hostCodeAllowed = (() => {
+      try { assertHostExecutionAllowed(); return true; }
+      catch { return false; }
+    })();
     table(['LANG', 'ALIASES', 'STATUS', 'VERSION', 'FEATURES'],
       langs.map(l => [
         l.lang,
         l.aliases,
-        l.status === 'ACTIVE' ? `${C.green}${l.status}${C.reset}` : `${C.yellow}${l.status}${C.reset}`,
+        !hostCodeAllowed ? `${C.yellow}BLOCKED${C.reset}` :
+          l.status === 'ACTIVE' ? `${C.red}UNISOLATED${C.reset}` : `${C.yellow}NOT VERIFIED${C.reset}`,
         l.version,
         l.features
       ])
     );
-    console.log(`${C.dim}Status: ACTIVE = available | AVAILABLE = may require installation${C.reset}`);
+    console.log(`${C.dim}BLOCKED = host execution denied. UNISOLATED = unsafe local development only; not a security sandbox.${C.reset}`);
     return;
   }
 
@@ -2664,8 +2670,8 @@ async function cmdSandbox(args) {
   }
 
   if (sub === 'clear') {
-    sandboxHistory = [];
-    sandbox.clearState();
+    sandboxHistory.length = 0;
+    // Do not reference a nonexistent local sandbox binding here.
     if (globalSandbox) { try { globalSandbox.cleanup(); } catch {} globalSandbox = null; }
     ok('Sandbox history and state cleared');
     return;
@@ -2704,7 +2710,7 @@ async function cmdSandbox(args) {
 
   if (interactive) {
     info(`Entering interactive ${lang.toUpperCase()} REPL. Type '.exit' to leave.`);
-    info(`Tip: Code is sandboxed with resource limits.`);
+    info(`Host code execution is blocked by default; a local developer override runs without OS isolation.`);
     await cmdSandboxRepl(lang);
     return;
   }
@@ -2735,20 +2741,13 @@ async function cmdSandboxRun(lang, code) {
   const sp = spinner(`Executing...`);
 
   try {
-    let sandbox;
-    try {
-      const { getCodeSandbox } = await import('./sandbox/code-sandbox.js');
-      sandbox = getCodeSandbox({ timeout: 30000, maxOutput: 1024 * 1024 });
-    } catch {
-      sandbox = null;
-    }
-
-    let result;
-    if (sandbox) {
-      result = await sandbox.execute(code, { language: sandboxLang, timeout: 30000 });
-    } else {
-      result = await sandboxExecuteFallback(sandboxLang, code);
-    }
+    // Never fall back to host interpreters when the sandbox module is absent
+    // or fails to initialize. The policy must apply before any interpreter runs.
+    const passive = new Set(['json', 'yaml', 'yml', 'html', 'markdown', 'md']);
+    if (!passive.has(sandboxLang)) assertHostExecutionAllowed();
+    const { getCodeSandbox } = await import('./sandbox/code-sandbox.js');
+    const sandbox = getCodeSandbox({ timeout: 30000, maxOutput: 1024 * 1024 });
+    const result = await sandbox.execute(code, { language: sandboxLang, timeout: 30000 });
 
     const duration = Date.now() - startTime;
     const status = result.status === 'completed' || result.status === 'success' ? 'SUCCESS' : result.status === 'failed' ? 'ERROR' : result.status === 'timeout' ? 'TIMEOUT' : result.status.toUpperCase();
@@ -2787,84 +2786,6 @@ async function cmdSandboxRun(lang, code) {
     sp.stop(false, `ERROR (${Date.now() - startTime}ms)`);
     err(`Execution failed: ${e.message}`);
   }
-}
-
-async function sandboxExecuteFallback(lang, code) {
-  const result = { status: 'failed', error: null, output: null, logs: [], returnValue: null, memoryStart: null, memoryEnd: null, toSummary: () => ({}) };
-  result.memoryStart = process.memoryUsage().heapUsed;
-
-  if (lang === 'javascript') {
-    const logs = [];
-    const consoleMock = {
-      log: (...a) => logs.push(a.map(s => typeof s === 'object' ? JSON.stringify(s, null, 2) : String(s)).join(' ')),
-      error: (...a) => logs.push('[error] ' + a.map(String).join(' ')),
-      warn: (...a) => logs.push('[warn] ' + a.map(String).join(' ')),
-      info: (...a) => logs.push('[info] ' + a.map(String).join(' ')),
-      debug: () => {},
-      table: (d) => logs.push(JSON.stringify(d, null, 2)),
-    };
-    try {
-      let wrappedCode = code.trim();
-      const hasReturn = /^\s*return\b/.test(wrappedCode) || /^\s*\{/.test(wrappedCode);
-      if (!hasReturn) {
-        wrappedCode = `return (${wrappedCode})`;
-      }
-      const fn = new Function('console', wrappedCode);
-      const rv = fn(consoleMock);
-      result.logs = logs;
-      if (rv !== undefined) {
-        result.returnValue = typeof rv === 'object' ? (rv === null ? 'null' : JSON.stringify(rv, null, 2)) : String(rv);
-      }
-      result.status = 'completed';
-    } catch (e) {
-      result.error = e.message;
-      result.status = 'failed';
-    }
-  } else if (lang === 'bash') {
-    try {
-      const { spawn } = await import('child_process');
-      const proc = spawn('/bin/bash', ['-c', code], { timeout: 30000 });
-      let stdout = '', stderr = '';
-      proc.stdout.on('data', d => stdout += d.toString());
-      proc.stderr.on('data', d => stderr += d.toString());
-      const exitInfo = await new Promise(resolve => {
-        proc.on('close', code => resolve({ stdout, stderr, exitCode: code }));
-        setTimeout(() => { proc.kill(); resolve({ stdout, stderr, exitCode: 124 }); }, 30000);
-      });
-      result.output = exitInfo.stdout + (exitInfo.stderr ? '\n' + exitInfo.stderr : '');
-      result.status = exitInfo.exitCode === 0 ? 'completed' : 'failed';
-      result.exitCode = exitInfo.exitCode;
-    } catch (e) {
-      result.error = e.message;
-      result.status = 'failed';
-    }
-  } else if (lang === 'python') {
-    try {
-      const { spawn } = await import('child_process');
-      const tmpFile = `/tmp/sandbox_py_${Date.now()}.py`;
-      fs.writeFileSync(tmpFile, code);
-      const exitInfo = await new Promise(resolve => {
-        const proc = spawn('python3', [tmpFile]);
-        let stdout = '', stderr = '';
-        proc.stdout.on('data', d => stdout += d.toString());
-        proc.stderr.on('data', d => stderr += d.toString());
-        proc.on('close', code => {
-          try { fs.unlinkSync(tmpFile); } catch {}
-          resolve({ stdout, stderr, exitCode: code });
-        });
-        setTimeout(() => { proc.kill(); resolve({ stdout, stderr, exitCode: 124 }); }, 30000);
-      });
-      result.output = exitInfo.stdout + (exitInfo.stderr ? '\n' + exitInfo.stderr : '');
-      result.status = exitInfo.exitCode === 0 ? 'completed' : 'failed';
-      result.exitCode = exitInfo.exitCode;
-    } catch (e) {
-      result.error = e.message;
-      result.status = 'failed';
-    }
-  }
-
-  result.memoryEnd = process.memoryUsage().heapUsed;
-  return result;
 }
 
 async function cmdSandboxRepl(lang) {

@@ -74,3 +74,37 @@ test('passive document parsers remain available with host execution blocked', as
     sandbox.cleanup();
   }
 });
+
+test('future interpreter additions must install an immediate host-execution guard', () => {
+  // Reflect on the actual public entry points, rather than checking only a
+  // fixed list: future executeFoo methods must fail CI until protected.
+  const passive = new Set(['executeJSON', 'executeYAML', 'executeHTML', 'executeMarkdown']);
+  const dispatchers = new Set(['execute', 'executeWithState']);
+  const methods = Object.getOwnPropertyNames(CodeSandbox.prototype)
+    .filter(name => /^execute/.test(name) && !passive.has(name) && !dispatchers.has(name));
+  assert.ok(methods.length >= 15, 'expected the legacy interpreter entry points');
+  for (const name of methods) {
+    const body = CodeSandbox.prototype[name].toString();
+    assert.match(
+      body,
+      /^async\s+execute\w*\s*\([^]*?\)\s*\{\s*assertHostExecutionAllowed\(\)/,
+      name + ' must call the policy before any side effect'
+    );
+  }
+});
+
+test('untrusted caller options cannot opt in to host execution', async () => {
+  const sandbox = new CodeSandbox();
+  try {
+    await assert.rejects(sandbox.execute('1+1', {
+      language: 'javascript',
+      NODE_ENV: 'development',
+      NEXUS_HOST: '127.0.0.1',
+      NEXUS_UNSAFE_HOST_EXECUTION: ACK,
+      networkAccess: true,
+      fileSystemAccess: true
+    }), DENIAL);
+  } finally {
+    sandbox.cleanup();
+  }
+});

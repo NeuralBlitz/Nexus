@@ -36,3 +36,15 @@ export function requireSocketAuthorization(browserSessions, request, socket) {
   socket.close(1008, 'Authentication expired');
   return false;
 }
+
+/**
+ * Gate every protected outbound message, including asynchronous command
+ * completions and fan-out broadcasts. Inbound-only checks are insufficient:
+ * an expired or logged-out subscriber can otherwise keep receiving events.
+ */
+export function sendProtectedMessage(browserSessions, socket, data) {
+  if (socket.readyState !== 1) return false;
+  if (!requireSocketAuthorization(browserSessions, socket.nexusRequest, socket)) return false;
+  socket.send(data);
+  return true;
+}

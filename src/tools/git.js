@@ -1,329 +1,245 @@
 #!/usr/bin/env node
-
-import { execSync, spawn } from 'child_process';
-import fs from 'fs';
-import path from 'path';
-
-// ═══════════════════════════════════════════════════════════════════════════
-// GIT INTEGRATION TOOL
-// ═══════════════════════════════════════════════════════════════════════════
-
-const WHITELISTED_COMMANDS = [
-  'git status', 'git log', 'git diff', 'git add', 'git commit', 'git push',
-  'git pull', 'git fetch', 'git branch', 'git checkout', 'git merge',
-  'git stash', 'git remote', 'git tag', 'git clone', 'git init',
-  'git show', 'git blame', 'git rebase', 'git reset'
-];
-
 /**
- * Validate if git command is safe to execute
+ * Nexus-scoped read-only Git tool.
+ *
+ * The prior implementation interpolated user parameters into shell commands
+ * and exposed write operations to arbitrary callers. This interface cannot
+ * authorize writes: use an explicit reviewed capability for future mutations.
  */
-export function validateGitCommand(command) {
-  const cmd = command.toLowerCase().trim();
+import { execFileSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
+import path from 'node:path';
 
-  // Check if command starts with git
-  if (!cmd.startsWith('git ')) {
-    return { valid: false, reason: 'Command must start with "git"' };
-  }
+const ROOT = realpathSync(process.cwd());
+const MAX_OUTPUT = 1024 * 1024;
+const EXPECTED_REMOTES = new Set([
+  'https://github.com/NeuralBlitz/Nexus',
+  'git@github.com:NeuralBlitz/Nexus',
+  'ssh://git@github.com/NeuralBlitz/Nexus'
+]);
+const SAFE_ENV = Object.freeze({
+  PATH: '/usr/bin:/bin',
+  HOME: ROOT,
+  LANG: 'C',
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_PAGER: 'cat',
+  GIT_EXTERNAL_DIFF: '',
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_OPTIONAL_LOCKS: '0'
+});
 
-  // Check if command is whitelisted
-  const isWhitelisted = WHITELISTED_COMMANDS.some(whitelisted =>
-    cmd.startsWith(whitelisted)
-  );
-
-  if (!isWhitelisted) {
-    return { valid: false, reason: 'Command not in whitelist' };
-  }
-
-  // Block dangerous commands
-  const dangerousPatterns = [
-    /git\s+push\s+--force/,
-    /git\s+push\s+-f/,
-    /git\s+reset\s+--hard/,
-    /git\s+clean\s+-[fdx]+/,
-    /git\s+reflog\s+expire/,
-    /git\s+gc\s+--prune/
-  ];
-
-  for (const pattern of dangerousPatterns) {
-    if (pattern.test(cmd)) {
-      return { valid: false, reason: 'Dangerous command blocked' };
-    }
-  }
-
-  return { valid: true };
+function insideRoot(location) {
+  const rel = path.relative(ROOT, location);
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
 }
 
-/**
- * Execute a git command
- */
-export async function executeGitCommand(command, options = {}) {
-  const validation = validateGitCommand(command);
-  if (!validation.valid) {
-    throw new Error(`Invalid git command: ${validation.reason}`);
-  }
-
-  const { cwd = process.cwd(), timeout = 30000 } = options;
-
-  return new Promise((resolve, reject) => {
-    const startTime = Date.now();
-
-    execSync(command, {
-      cwd,
-      timeout,
-      encoding: 'utf-8',
-      maxBuffer: 10 * 1024 * 1024, // 10MB
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
-    });
-
-    resolve({
-      success: true,
-      command,
-      duration: Date.now() - startTime
-    });
+function git(args, cwd = ROOT, timeout = 30000) {
+  return execFileSync('git', args, {
+    cwd, env: SAFE_ENV, encoding: 'utf8', timeout,
+    maxBuffer: MAX_OUTPUT, windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe']
   });
 }
 
-/**
- * Get repository status
- */
-export async function getStatus(cwd = process.cwd()) {
+function scopedCwd(cwd) {
+  const directory = realpathSync(path.resolve(cwd));
+  if (!insideRoot(directory)) throw new Error('Git working directory outside Nexus workspace');
+  const top = realpathSync(git(['rev-parse', '--show-toplevel'], directory).trim());
+  if (top !== ROOT) throw new Error('Git command must target the Nexus checkout');
+  const remote = git(['remote', 'get-url', 'origin'], directory).trim().replace(/\.git$/, '');
+  if (!EXPECTED_REMOTES.has(remote)) throw new Error('Git remote is not NeuralBlitz/Nexus');
+  return directory;
+}
+
+function checkedLimit(value, max = 100) {
+  if (!Number.isSafeInteger(value) || value < 1 || value > max) throw new Error('Invalid Git result limit');
+  return value;
+}
+
+function checkedRef(ref) {
+  if (typeof ref !== 'string' || !/^(?:HEAD(?:~\d{1,3})?|[0-9a-fA-F]{7,40})$/.test(ref)) {
+    throw new Error('Unsupported Git revision');
+  }
+  return ref;
+}
+
+function checkedPath(file) {
+  if (typeof file !== 'string' || !file || file.length > 1024 || /[\0\r\n]/.test(file)) {
+    throw new Error('Invalid path');
+  }
+  const absolute = path.resolve(ROOT, file);
+  if (!insideRoot(absolute)) throw new Error('Path outside Nexus workspace');
+  // Existing files may be symlinks. Never follow them outside this checkout.
   try {
-    const status = execSync('git status --porcelain', {
-      cwd,
-      encoding: 'utf-8'
-    });
+    if (!insideRoot(realpathSync(absolute))) throw new Error('Symlink outside Nexus workspace');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  return path.relative(ROOT, absolute);
+}
 
-    const branches = execSync('git branch --show-current', {
-      cwd,
-      encoding: 'utf-8'
-    }).trim();
+function parseReadOnly(command) {
+  if (typeof command !== 'string' || command.length > 1024 ||
+      /[\0\r\n;&|<>$\x60\\'"(){}!?*]/.test(command)) {
+    throw new Error('Shell syntax forbidden');
+  }
+  const [binary, ...args] = command.trim().split(/\s+/);
+  if (binary !== 'git') throw new Error('Command must start with git');
+  const joined = args.join(' ');
+  const permitted = new Set([
+    'status', 'status --porcelain',
+    'branch --show-current',
+    'log', 'diff'
+  ]);
+  if (!permitted.has(joined)) throw new Error('Only explicit read-only Git commands are supported');
+  return args;
+}
 
-    const remotes = execSync('git remote -v', {
-      cwd,
-      encoding: 'utf-8'
-    });
+/** Reject writes and shell syntax in the legacy command-string interface. */
+export function validateGitCommand(command) {
+  try {
+    parseReadOnly(command);
+    return { valid: true };
+  } catch (error) {
+    return { valid: false, reason: error.message };
+  }
+}
 
-    const lastCommit = execSync('git log -1 --format="%H %s %an %ar"', {
-      cwd,
-      encoding: 'utf-8'
-    }).trim();
+/** Execute one validated read-only Git command without a shell. */
+export async function executeGitCommand(command, options = {}) {
+  const args = parseReadOnly(command);
+  if (Object.hasOwn(options, 'env') || Object.hasOwn(options, 'shell')) {
+    throw new Error('Custom Git environment and shell execution are forbidden');
+  }
+  const cwd = scopedCwd(options.cwd ?? ROOT);
+  const timeout = options.timeout ?? 30000;
+  if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 30000) {
+    throw new Error('Invalid Git timeout');
+  }
+  const start = Date.now();
+  const stdout = git(args, cwd, timeout);
+  return { success: true, command, stdout, duration: Date.now() - start };
+}
 
+/** Read Git status within the NeuralBlitz/Nexus checkout only. */
+export async function getStatus(cwd = ROOT) {
+  try {
+    const scoped = scopedCwd(cwd);
+    const status = git(['status', '--porcelain'], scoped);
+    const branch = git(['branch', '--show-current'], scoped).trim();
+    const lastCommit = git(['log', '-1', '--format=%H %s %an %ar'], scoped).trim();
+    const remote = git(['remote', 'get-url', 'origin'], scoped).trim().replace(/(https?:\/\/)[^/@\s]+@/g, '$1[REDACTED]@');
     return {
-      branch: branches,
-      remotes: remotes.trim().split('\n').filter(Boolean),
-      lastCommit,
-      changes: parseGitStatus(status),
-      isClean: status.trim() === ''
+      branch, remotes: [remote], lastCommit,
+      changes: parseGitStatus(status), isClean: !status.trim()
     };
   } catch (error) {
     return { error: error.message, isGitRepo: false };
   }
 }
 
-/**
- * Parse git status output
- */
 function parseGitStatus(output) {
-  const changes = [];
-
-  for (const line of output.split('\n').filter(Boolean)) {
-    const statusCode = line.substring(0, 2);
-    const filename = line.substring(3);
-
+  return output.split('\n').filter(Boolean).map(line => {
+    const code = line.slice(0, 2);
+    const filename = line.slice(3);
     let status = 'unknown';
-    if (statusCode === '??') status = 'untracked';
-    else if (statusCode === 'A ') status = 'added';
-    else if (statusCode === 'M ') status = 'modified';
-    else if (statusCode === ' M') status = 'modified_staged';
-    else if (statusCode === 'D ') status = 'deleted';
-    else if (statusCode.includes('R')) status = 'renamed';
-
-    changes.push({ filename, status, code: statusCode });
-  }
-
-  return changes;
+    if (code === '??') status = 'untracked';
+    else if (code.startsWith('A')) status = 'added';
+    else if (code.startsWith('D') || code.endsWith('D')) status = 'deleted';
+    else if (code.includes('M')) status = 'modified';
+    else if (code.includes('R')) status = 'renamed';
+    return { filename, status, code };
+  });
 }
 
-/**
- * Get commit history
- */
-export async function getLog(cwd = process.cwd(), limit = 20) {
+/** Fetch a bounded number of Git commits, shell-free. */
+export async function getLog(cwd = ROOT, limit = 20) {
   try {
-    const log = execSync(`git log -${limit} --format="%H|%an|%ae|%ar|%s"`, {
-      cwd,
-      encoding: 'utf-8'
-    });
-
-    return log.split('\n').filter(Boolean).map(line => {
-      const [hash, author, email, date, message] = line.split('|');
-      return { hash, author, email, date, message };
+    const scoped = scopedCwd(cwd);
+    const output = git(['log', '-' + checkedLimit(limit), '--format=%H|%an|%ae|%ar|%s'], scoped);
+    return output.split('\n').filter(Boolean).map(line => {
+      const [hash, author, email, date, ...rest] = line.split('|');
+      return { hash, author, email, date, message: rest.join('|') };
     });
   } catch (error) {
     return { error: error.message };
   }
 }
 
-/**
- * Get diff between commits or working tree
- */
+/** Fetch diffs without Git external diff helpers or shell interpolation. */
 export async function getDiff(options = {}) {
-  const { cwd = process.cwd(), commit1, commit2, file } = options;
-
-  let command = 'git diff';
-  if (commit1 && commit2) {
-    command += ` ${commit1} ${commit2}`;
-  } else if (commit1) {
-    command += ` ${commit1}`;
-  }
-
-  if (file) {
-    command += ` -- "${file}"`;
-  }
-
   try {
-    const diff = execSync(command, {
-      cwd,
-      encoding: 'utf-8',
-      maxBuffer: 10 * 1024 * 1024
-    });
-
+    const scoped = scopedCwd(options.cwd ?? ROOT);
+    const args = ['diff', '--no-ext-diff', '--no-textconv'];
+    if (options.commit1) args.push(checkedRef(options.commit1));
+    if (options.commit2) args.push(checkedRef(options.commit2));
+    if (options.file) args.push('--', checkedPath(options.file));
+    const diff = git(args, scoped);
     return { diff, hasChanges: diff.length > 0 };
   } catch (error) {
     return { error: error.message };
   }
 }
 
-/**
- * Stage files
- */
-export async function stage(files = '.', cwd = process.cwd()) {
-  const fileList = Array.isArray(files) ? files.join(' ') : files;
-  return executeGitCommand(`git add ${fileList}`, { cwd });
+function denyWrite() {
+  throw new Error('Git write operation denied: use an authorized, repository-scoped capability');
 }
 
-/**
- * Create a commit
- */
-export async function commit(message, options = {}) {
-  const { cwd = process.cwd(), author } = options;
+/** Disabled pending per-user authorization and an explicit Git write grant. */
+export async function stage() { denyWrite(); }
+/** Disabled pending per-user authorization and an explicit Git write grant. */
+export async function commit() { denyWrite(); }
+/** Disabled pending per-user authorization and an explicit Git write grant. */
+export async function push() { denyWrite(); }
+/** Disabled pending per-user authorization and an explicit Git write grant. */
+export async function pull() { denyWrite(); }
+/** Disabled pending per-user authorization and an explicit Git write grant. */
+export async function createBranch() { denyWrite(); }
+/** Disabled pending per-user authorization and an explicit Git write grant. */
+export async function switchBranch() { denyWrite(); }
 
-  let command = 'git commit -m "' + message.replace(/"/g, '\\"') + '"';
-  if (author) {
-    command += ` --author="${author}"`;
-  }
-
-  return executeGitCommand(command, { cwd });
-}
-
-/**
- * Push changes
- */
-export async function push(options = {}) {
-  const { cwd = process.cwd(), remote = 'origin', branch, force = false } = options;
-
-  let command = 'git push';
-  if (force) {
-    command += ' --force-with-lease';
-  }
-  if (remote) {
-    command += ` ${remote}`;
-  }
-  if (branch) {
-    command += ` ${branch}`;
-  }
-
-  return executeGitCommand(command, { cwd });
-}
-
-/**
- * Pull changes
- */
-export async function pull(options = {}) {
-  const { cwd = process.cwd(), remote = 'origin', branch, rebase = false } = options;
-
-  let command = 'git pull';
-  if (rebase) {
-    command += ' --rebase';
-  }
-  if (remote) {
-    command += ` ${remote}`;
-  }
-  if (branch) {
-    command += ` ${branch}`;
-  }
-
-  return executeGitCommand(command, { cwd });
-}
-
-/**
- * Create a new branch
- */
-export async function createBranch(name, options = {}) {
-  const { cwd = process.cwd(), checkout = true } = options;
-
-  const command = checkout ? `git checkout -b ${name}` : `git branch ${name}`;
-  return executeGitCommand(command, { cwd });
-}
-
-/**
- * Switch branch
- */
-export async function switchBranch(name, cwd = process.cwd()) {
-  return executeGitCommand(`git checkout ${name}`, { cwd });
-}
-
-/**
- * List branches
- */
-export async function listBranches(cwd = process.cwd()) {
+/** Enumerate local and remote branch names without invoking a shell. */
+export async function listBranches(cwd = ROOT) {
   try {
-    const local = execSync('git branch', {
-      cwd,
-      encoding: 'utf-8'
-    });
-
-    const remote = execSync('git branch -r', {
-      cwd,
-      encoding: 'utf-8'
-    });
-
+    const scoped = scopedCwd(cwd);
     return {
-      local: local.split('\n').filter(Boolean).map(b => b.trim().replace('* ', '')),
-      remote: remote.split('\n').filter(Boolean).map(b => b.trim())
+      local: git(['branch', '--format=%(refname:short)'], scoped).split('\n').filter(Boolean),
+      remote: git(['branch', '-r', '--format=%(refname:short)'], scoped).split('\n').filter(Boolean)
     };
   } catch (error) {
     return { error: error.message };
   }
 }
 
-/**
- * Search git history
- */
+/** Search commit messages using bounded, argument-vector Git options. */
 export async function searchLog(query, options = {}) {
-  const { cwd = process.cwd(), limit = 50, author, since, until } = options;
-
-  let command = `git log -${limit} --grep="${query}" --format="%H|%an|%ar|%s"`;
-
-  if (author) {
-    command += ` --author="${author}"`;
-  }
-  if (since) {
-    command += ` --since="${since}"`;
-  }
-  if (until) {
-    command += ` --until="${until}"`;
-  }
-
   try {
-    const result = execSync(command, {
-      cwd,
-      encoding: 'utf-8'
-    });
-
-    return result.split('\n').filter(Boolean).map(line => {
-      const [hash, author, date, message] = line.split('|');
-      return { hash, author, date, message };
+    if (typeof query !== 'string' || query.length > 200 || !query.trim()) {
+      throw new Error('Invalid search query');
+    }
+    const scoped = scopedCwd(options.cwd ?? ROOT);
+    const args = [
+      'log', '-' + checkedLimit(options.limit ?? 50),
+      '--fixed-strings', '--grep=' + query,
+      '--format=%H|%an|%ar|%s'
+    ];
+    if (options.author) {
+      if (typeof options.author !== 'string' || options.author.length > 100) throw new Error('Invalid author');
+      args.push('--author=' + options.author);
+    }
+    for (const [flag, field] of [['--since=', 'since'], ['--until=', 'until']]) {
+      if (options[field]) {
+        if (typeof options[field] !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(options[field])) {
+          throw new Error('Invalid date filter');
+        }
+        args.push(flag + options[field]);
+      }
+    }
+    const output = git(args, scoped);
+    return output.split('\n').filter(Boolean).map(line => {
+      const [hash, author, date, ...rest] = line.split('|');
+      return { hash, author, date, message: rest.join('|') };
     });
   } catch (error) {
     return { error: error.message, results: [] };
@@ -331,17 +247,6 @@ export async function searchLog(query, options = {}) {
 }
 
 export default {
-  validateGitCommand,
-  executeGitCommand,
-  getStatus,
-  getLog,
-  getDiff,
-  stage,
-  commit,
-  push,
-  pull,
-  createBranch,
-  switchBranch,
-  listBranches,
-  searchLog
+  validateGitCommand, executeGitCommand, getStatus, getLog, getDiff,
+  stage, commit, push, pull, createBranch, switchBranch, listBranches, searchLog
 };

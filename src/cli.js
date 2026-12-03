@@ -2671,7 +2671,7 @@ async function cmdSandbox(args) {
 
   if (sub === 'clear') {
     sandboxHistory.length = 0;
-    sandbox.clearState();
+    // Do not reference a nonexistent local sandbox binding here.
     if (globalSandbox) { try { globalSandbox.cleanup(); } catch {} globalSandbox = null; }
     ok('Sandbox history and state cleared');
     return;

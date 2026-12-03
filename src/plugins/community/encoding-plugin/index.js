@@ -59,7 +59,7 @@ export const functions = {
 
   caesar: (str, shift) => str.replace(/[a-zA-Z]/g, c => {
     const base = c <= 'Z' ? 65 : 97;
-    return String.fromCharCode((c.charCodeAt(0) - base + shift + 26) % 26 + base);
+    return String.fromCharCode(((c.charCodeAt(0) - base + shift) % 26 + 26) % 26 + base);
   }),
 
   vigenereEncode: (str, key) => {

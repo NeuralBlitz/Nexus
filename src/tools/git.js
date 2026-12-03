@@ -35,7 +35,14 @@ function insideRoot(location) {
 }
 
 function git(args, cwd = ROOT, timeout = 30000) {
-  return execFileSync('git', args, {
+  // Neutralize repository-local helper settings that can otherwise execute
+  // commands during seemingly read-only operations (notably status/diff).
+  const safeArgs = [
+    '--no-pager', '-c', 'core.fsmonitor=false',
+    '-c', 'core.hooksPath=/dev/null', '-c', 'diff.external=',
+    ...args
+  ];
+  return execFileSync('git', safeArgs, {
     cwd, env: SAFE_ENV, encoding: 'utf8', timeout,
     maxBuffer: MAX_OUTPUT, windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe']
@@ -93,7 +100,7 @@ function parseReadOnly(command) {
     'log', 'diff'
   ]);
   if (!permitted.has(joined)) throw new Error('Only explicit read-only Git commands are supported');
-  return args;
+  return args[0] === 'diff' ? ['diff', '--no-ext-diff', '--no-textconv'] : args;
 }
 
 /** Reject writes and shell syntax in the legacy command-string interface. */

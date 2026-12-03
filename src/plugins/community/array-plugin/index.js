@@ -25,6 +25,7 @@ export function deactivate() {
 
 export const functions = {
   chunk: (array, size) => {
+    if (!Number.isSafeInteger(size) || size <= 0) throw new RangeError('size must be a positive safe integer');
     const result = [];
     for (let i = 0; i < array.length; i += size) result.push(array.slice(i, i + size));
     return result;
@@ -91,6 +92,7 @@ export const functions = {
   },
 
   range: (start, end, step = 1) => {
+    if (![start, end, step].every(Number.isSafeInteger) || step === 0) throw new RangeError('range requires safe integers and a nonzero step');
     const result = [];
     for (let i = start; step > 0 ? i < end : i > end; i += step) result.push(i);
     return result;
@@ -99,6 +101,7 @@ export const functions = {
   repeat: (value, count) => Array(count).fill(value),
 
   chunkEvery: (array, size, step = size, fillValue = null) => {
+    if (![size, step].every(v => Number.isSafeInteger(v) && v > 0)) throw new RangeError('size and step must be positive safe integers');
     const result = [];
     for (let i = 0; i < array.length; i += step) {
       const chunk = array.slice(i, i + size);

@@ -364,11 +364,17 @@ Robinhood, Coinbase, Revolut, Wise, Plaid, Stripe Atlas, Fitbit, Garmin, Oura, W
 
 ## Quick Start
 
+The secured Nexus API and WebSocket server requires a randomly generated operator key. Keep the key out of the repository, client-side JavaScript, URLs and logs.
+
 ```bash
-npm install
-npm run dev        # Development mode
-npm start          # Production mode
+npm ci
+export NEXUS_API_KEY="$(openssl rand -hex 32)"
+npm start              # Canonical HTTP/WS runtime; loopback by default
 ```
+
+Use `npm run dev` for local development after configuring the same key. Browser dashboard sessions are created with `POST /auth/session` and use an HttpOnly cookie for WebSocket access; direct API clients use `X-API-Key` or `Authorization: Bearer`. The legacy root `index.js` is **not** the secured production entry point.
+
+For publishing, **do not** copy the shell command into a public repository or embed its output in the site. Provision the generated key in the **production secret store** and follow [Replit deployment security and verification](docs/replit-deployment-security.md). Production publishing and TLS ingress still require independent verification.
 
 ### Environment Variables
 ```env

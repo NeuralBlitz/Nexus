@@ -38,7 +38,12 @@ test('Replit entrypoint and single port-80 mapping select canonical secured runt
   assert.match(deploy, /^run = \["node", "scripts\/replit-start\.mjs"\]$/m);
   assert.equal(manifest.scripts.start, 'node src/server.js');
   const ports = [...config.matchAll(/\[\[ports\]\]\s*\nlocalPort = (\d+)\s*\nexternalPort = (\d+)/g)];
-  assert.deepEqual(ports.filter((p) => p[2] === '80').map((p) => p[1]), ['3000']);
+  // Every mapping is an ingress surface: do not merely check that at least one
+  // mapping is correct while allowing other development services to remain exposed.
+  assert.equal((config.match(/^\[\[ports\]\]$/gm) || []).length, 1, 'exactly one port block is permitted');
+  assert.deepEqual(ports.map((p) => ({ local: p[1], external: p[2] })), [
+    { local: '3000', external: '80' }
+  ]);
   const launcher = readFileSync(join(root, 'scripts/replit-start.mjs'), 'utf8');
   assert.match(launcher, /import\('\.\.\/src\/server\.js'\)/);
 });

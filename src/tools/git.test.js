@@ -56,6 +56,10 @@ test('Git read APIs work inside the actual NeuralBlitz/Nexus checkout', async (t
   assert.equal(log.length, 1);
   const generic = await executeGitCommand('git status --porcelain');
   assert.equal(generic.success, true);
+  const safeDiff = await executeGitCommand('git diff');
+  assert.equal(safeDiff.success, true);
+  const fileDiff = await getDiff();
+  assert.equal(typeof fileDiff.diff, 'string');
   const branches = await listBranches();
   assert.ok(Array.isArray(branches.local));
   const search = await searchLog('Nexus', { limit: 5 });

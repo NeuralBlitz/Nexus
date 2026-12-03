@@ -25,6 +25,11 @@ export function deactivate() {
 
 export const functions = {
   parse: (color) => {
+    if (color && typeof color === 'object') {
+      const { r, g, b, a = 1 } = color;
+      return [r, g, b].every(v => Number.isInteger(v) && v >= 0 && v <= 255) && Number.isFinite(a) && a >= 0 && a <= 1 ? { r, g, b, a } : null;
+    }
+    if (typeof color !== 'string') return null;
     if (color.startsWith('#')) return parseHex(color);
     if (color.startsWith('rgb')) return parseRgb(color);
     if (color.startsWith('hsl')) return parseHsl(color);

@@ -10,6 +10,12 @@ The default is therefore to **reject host execution before creating a task or la
 
 Passive JSON, YAML, HTML and Markdown analysis can remain enabled. They are not a general code execution service and must still receive ordinary input-size and denial-of-service controls.
 
+## CLI fallback containment
+
+The legacy Nexus CLI formerly used a separate JavaScript `new Function` or Bash/Python process fallback when it failed to import `CodeSandbox`. That bypassed host execution policy. The containment branch removes the fallback entirely: `sandbox` commands and interactive mode must use the canonical `CodeSandbox` implementation. Missing or broken imports now result in an error, not fallback execution. The CLI language list indicates blocked execution by default rather than implying all listed interpreters are safe and available.
+
+This change covers the **CLI sandbox command**, not every separate command provided by `src/cli.js`. Other privileged CLI actions (including system inspection and external provider integrations) still require a capability-scoped security audit.
+
 ## Local developer compatibility only
 
 This legacy functionality may be deliberately enabled *only* in a loopback-bound development process with both settings below:

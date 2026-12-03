@@ -15,8 +15,12 @@ function fakeProcess({ code = 0, stdout = 'OK', stderr = '', leaveRunning = fals
     child.kill = () => { captured.killed = true; return true; };
     queueMicrotask(() => {
       if (leaveRunning) return;
-      if (stdout) child.stdout.emit('data', Buffer.from(stdout));
-      if (stderr) child.stderr.emit('data', Buffer.from(stderr));
+      for (const chunk of Array.isArray(stdout) ? stdout : (stdout ? [stdout] : [])) {
+        child.stdout.emit('data', Buffer.from(chunk));
+      }
+      for (const chunk of Array.isArray(stderr) ? stderr : (stderr ? [stderr] : [])) {
+        child.stderr.emit('data', Buffer.from(chunk));
+      }
       child.emit('close', code, null);
     });
     return child;
@@ -54,5 +58,18 @@ test('terminates subprocesses exceeding output budget', async () => {
 test('terminates subprocesses after timeout', async () => {
   const fake = fakeProcess({ leaveRunning: true });
   await assert.rejects(runOpenCode('test', { spawnProcess: fake.spawnProcess, timeoutMs: 1 }), /timed out/);
+  assert.equal(fake.captured.killed, true);
+});
+
+test('decodes UTF-8 code points split across stdout chunks without false overflow', async () => {
+  const euro = Buffer.from('€', 'utf8');
+  const fake = fakeProcess({ stdout: [euro.subarray(0, 1), euro.subarray(1, 2), euro.subarray(2)] });
+  const result = await runOpenCode('test', { spawnProcess: fake.spawnProcess, maxOutputBytes: 3 });
+  assert.equal(result.content, '€');
+});
+
+test('limits combined stdout and stderr bytes', async () => {
+  const fake = fakeProcess({ stdout: 'ab', stderr: 'cd' });
+  await assert.rejects(runOpenCode('test', { spawnProcess: fake.spawnProcess, maxOutputBytes: 3 }), /output exceeded/);
   assert.equal(fake.captured.killed, true);
 });

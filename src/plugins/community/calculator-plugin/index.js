@@ -27,8 +27,10 @@ export function deactivate() {
 export const functions = {
   calculate: (expression) => {
     try {
-      const sanitized = expression.replace(/[^0-9+\-*/().%\s]/g, '');
+      if (typeof expression !== 'string' || expression.length > 4096 || !/^[0-9+\-*/().%\s]+$/.test(expression)) throw new Error('Invalid arithmetic expression');
+      const sanitized = expression;
       const result = Function(`return (${sanitized})`)();
+      if (!Number.isFinite(result)) throw new Error('Non-finite arithmetic result');
       
       const record = {
         expression,

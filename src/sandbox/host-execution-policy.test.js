@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
 import { CodeSandbox } from './code-sandbox.js';
 import { assertHostExecutionAllowed } from './host-execution-policy.js';
 
@@ -107,4 +110,14 @@ test('untrusted caller options cannot opt in to host execution', async () => {
   } finally {
     sandbox.cleanup();
   }
+});
+
+test('Nexus CLI has no interpreter fallback when CodeSandbox import fails', () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const cli = readFileSync(join(here, '..', 'cli.js'), 'utf8');
+  assert.doesNotMatch(cli, /sandboxExecuteFallback/, 'CLI must never route around the sandbox module');
+  assert.doesNotMatch(cli, /new Function\(/, 'CLI must not evaluate untrusted code');
+  assert.doesNotMatch(cli, /spawn\(['"]\/bin\/bash['"],\s*\[['"]-c/, 'CLI must not invoke Bash with untrusted code');
+  assert.match(cli, /assertHostExecutionAllowed\(\)/, 'CLI must check the host-execution policy');
+  assert.match(cli, /const sandbox = getCodeSandbox\(/, 'CLI must use canonical CodeSandbox');
 });

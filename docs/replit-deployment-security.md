@@ -34,6 +34,7 @@ This runbook applies **only** to `NeuralBlitz/Nexus`. Authentication/deployment 
 
 - Per-user RBAC and least-privilege capability grants remain incomplete. The legacy Git tool now fails closed for writes, and the Bash tool permits only restricted diagnostics; neither provides an OS isolation boundary.
 - The legacy code sandbox is guarded against host interpreter execution by default after PR #10, but its temporary acknowledged local developer opt-in is **not isolated**. A verified OS-level execution worker remains a release prerequisite for any public code-execution feature.
+- **Autoscale/browser session consistency:** `.replit` currently selects autoscale, while `src/security/browser-session.js` keeps browser sessions in a process-local `Map`. Without verified single-instance routing or a shared session store, browser login and WebSocket upgrades can land on different replicas. Track this P0 risk in [issue #14](https://github.com/NeuralBlitz/Nexus/issues/14).
 - Persistence currently writes SQLite under the repository's local `data/` directory; confirm production durability/backup requirements before publishing an autoscaled instance.
 - Continuous green CI cannot substitute for an independent production smoke test or security review.
 

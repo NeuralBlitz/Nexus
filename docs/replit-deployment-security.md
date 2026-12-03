@@ -1,6 +1,6 @@
 # Nexus Replit deployment security
 
-This runbook applies **only** to `NeuralBlitz/Nexus`. It documents the proposed hardening in security PR #2 and does not assert that the publicly reachable Replit deployment has been updated or verified.
+This runbook applies **only** to `NeuralBlitz/Nexus`. Authentication/deployment security PR #2 was merged into `main` on December 3, 2026. Source control changes do **not** establish that Replit Publishing has adopted the configuration or that production is secure.
 
 ## Canonical command and network mapping
 
@@ -8,6 +8,7 @@ This runbook applies **only** to `NeuralBlitz/Nexus`. It documents the proposed 
 - `.replit` production run: `node scripts/replit-start.mjs`.
 - The deployment launcher validates `NEXUS_API_KEY`, then runs **the same** secured `src/server.js`.
 - The launcher sets `NEXUS_HOST=0.0.0.0`, `NEXUS_PORT=3000`, `PORT=3000`, and `NODE_ENV=production`. The Replit external port-80 mapping must target local port 3000. Ordinary `npm start` continues binding loopback by default.
+- The supported deployment configuration has **exactly one** `[[ports]]` block: local `3000` to external `80`. Historical development/debug mappings (3001, 3002, 8080, and others) were removed because every mapped port expands the possible external ingress surface. Workflows that relied on those preview ports must use local-only tools or a separately reviewed configuration; do not re-expose unauthenticated services.
 - The historical root `index.js` remains in Git history/source but **is not the supported production entry point**. Do not point a public deployment at it without equivalent authenticated HTTP and WebSocket controls.
 
 ## Secrets and TLS requirements
@@ -31,7 +32,8 @@ This runbook applies **only** to `NeuralBlitz/Nexus`. It documents the proposed 
 
 ## Known release blockers
 
-- Per-user RBAC, least-privilege tool authorization, Bash/Git command execution policy, and sandbox isolation require additional work.
+- Per-user RBAC and least-privilege capability grants remain incomplete. The legacy Git tool now fails closed for writes, and the Bash tool permits only restricted diagnostics; neither provides an OS isolation boundary.
+- The legacy code sandbox is guarded against host interpreter execution by default after PR #10, but its temporary acknowledged local developer opt-in is **not isolated**. A verified OS-level execution worker remains a release prerequisite for any public code-execution feature.
 - Persistence currently writes SQLite under the repository's local `data/` directory; confirm production durability/backup requirements before publishing an autoscaled instance.
 - Continuous green CI cannot substitute for an independent production smoke test or security review.
 

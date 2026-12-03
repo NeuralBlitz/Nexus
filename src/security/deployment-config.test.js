@@ -32,7 +32,8 @@ test('Replit entrypoint and single port-80 mapping select canonical secured runt
   const config = readFileSync(join(root, '.replit'), 'utf8');
   const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   assert.match(config, /^entrypoint = "src\/server\.js"$/m);
-  const deploy = config.match(/^\[deployment\]\s*\n([^\[]+)/m)?.[1];
+  const section = config.split(/^\[deployment\]\s*$/m)[1];
+  const deploy = section?.split(/^\[/m)[0];
   assert.ok(deploy, 'missing deployment section');
   assert.match(deploy, /^run = \["node", "scripts\/replit-start\.mjs"\]$/m);
   assert.equal(manifest.scripts.start, 'node src/server.js');

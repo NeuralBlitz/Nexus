@@ -31,8 +31,10 @@ export function runOpenCode(prompt, { timeoutMs = DEFAULT_TIMEOUT, maxOutputByte
       return;
     }
 
-    let stdout = '';
-    let stderr = '';
+    // Count raw bytes and decode only after all chunks arrive. Converting
+    // individual chunks to strings corrupts split UTF-8 code points.
+    const chunks = { stdout: [], stderr: [] };
+    let totalBytes = 0;
     let done = false;
     const settle = (error, result) => {
       if (done) return;
@@ -45,21 +47,25 @@ export function runOpenCode(prompt, { timeoutMs = DEFAULT_TIMEOUT, maxOutputByte
       child.kill('SIGKILL');
       settle(new Error('OpenCode execution timed out'));
     }, timeoutMs);
-    const collect = (current, chunk) => {
-      const remaining = maxOutputBytes - Buffer.byteLength(current);
+    const collect = (stream, chunk) => {
+      if (done) return;
       const next = Buffer.from(chunk);
-      if (remaining <= 0 || next.length > remaining) {
+      if (totalBytes + next.length > maxOutputBytes) {
         child.kill('SIGKILL');
         settle(new Error('OpenCode output exceeded the configured limit'));
-        return current;
+        return;
       }
-      return current + next.toString('utf8');
+      totalBytes += next.length;
+      chunks[stream].push(next);
     };
 
-    child.stdout?.on('data', (chunk) => { stdout = collect(stdout, chunk); });
-    child.stderr?.on('data', (chunk) => { stderr = collect(stderr, chunk); });
+    child.stdout?.on('data', (chunk) => collect('stdout', chunk));
+    child.stderr?.on('data', (chunk) => collect('stderr', chunk));
     child.on('error', (error) => settle(error));
     child.on('close', (code, signal) => {
+      if (done) return;
+      const stdout = Buffer.concat(chunks.stdout).toString('utf8');
+      const stderr = Buffer.concat(chunks.stderr).toString('utf8');
       if (code !== 0) {
         settle(new Error('OpenCode execution failed' + (signal ? ' (' + signal + ')' : '') + (stderr ? ': ' + stderr.slice(0, 200) : '')));
         return;

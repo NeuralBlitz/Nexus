@@ -21,10 +21,15 @@ export function runOpenCode(prompt, { timeoutMs = DEFAULT_TIMEOUT, maxOutputByte
   return new Promise((resolve, reject) => {
     let child;
     try {
+      // Keep the gateway credential and unrelated application tokens out of
+      // provider subprocesses. Provider-specific model credentials are still
+      // inherited; a dedicated worker identity remains a future hardening step.
+      const childEnv = Object.fromEntries(Object.entries(process.env)
+        .filter(([name]) => !/^(NEXUS_|WEBHOOK_SECRET$|DISCORD_TOKEN$|TELEGRAM_TOKEN$)/.test(name)));
       child = spawnProcess('opencode', ['run', '--', prompt], {
         shell: false,
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: process.env
+        env: childEnv
       });
     } catch (error) {
       reject(error);

@@ -73,3 +73,19 @@ test('limits combined stdout and stderr bytes', async () => {
   await assert.rejects(runOpenCode('test', { spawnProcess: fake.spawnProcess, maxOutputBytes: 3 }), /output exceeded/);
   assert.equal(fake.captured.killed, true);
 });
+
+test('does not forward gateway operator or unrelated bot credentials to model subprocesses', async () => {
+  const names = ['NEXUS_API_KEY', 'WEBHOOK_SECRET', 'DISCORD_TOKEN', 'TELEGRAM_TOKEN'];
+  const previous = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  try {
+    for (const name of names) process.env[name] = 'sentinel-do-not-forward';
+    const fake = fakeProcess();
+    await runOpenCode('hello', { spawnProcess: fake.spawnProcess });
+    for (const name of names) assert.equal(fake.captured.options.env[name], undefined, name);
+  } finally {
+    for (const name of names) {
+      if (previous[name] === undefined) delete process.env[name];
+      else process.env[name] = previous[name];
+    }
+  }
+});

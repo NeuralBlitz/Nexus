@@ -1,4 +1,4 @@
-entrypoint = "index.js"
+entrypoint = "src/server.js"
 modules = ["nodejs-22", "python-3.11"]
 hidden = [".config", "package-lock.json"]
 
@@ -10,7 +10,7 @@ channel = "stable-24_11"
 packages = ["busybox-sandbox-shell", "fish", "go", "h", "haskellPackages.snap-templates", "python311Packages.open-interpreter", "python311Packages.pipx", "rustup", "sish", "tmux", "tre-command", "tree", "visidata", "zsh"]
 
 [deployment]
-run = ["node", "index.js"]
+run = ["node", "scripts/replit-start.mjs"]
 deploymentTarget = "autoscale"
 ignorePorts = false
 
@@ -19,7 +19,7 @@ expertMode = true
 
 [[ports]]
 localPort = 3000
-externalPort = 5000
+externalPort = 80
 
 [[ports]]
 localPort = 3001
@@ -70,10 +70,6 @@ exposeLocalhost = true
 localPort = 18792
 externalPort = 3002
 exposeLocalhost = true
-
-[[ports]]
-localPort = 19001
-externalPort = 80
 
 [[ports]]
 localPort = 19003

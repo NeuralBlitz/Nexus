@@ -29,4 +29,5 @@ jobs:
     - run: npm ci
     - run: npm run build --if-present
     - run: node --test src/tools/bash.test.js
+    - run: node --test src/tools/git.test.js
     - run: npm test

@@ -42,6 +42,8 @@ jobs:
     - run: node --test src/tools/git.test.js
     - run: node --check src/cli.js
     - run: node --test src/sandbox/host-execution-policy.test.js
+    - name: Validate offline integration harness regressions
+      run: node --test test-integration-harness.mjs
     - run: npm test
     - name: Smoke-test the secured Nexus server (Node 22)
       if: ${{ matrix.node-version == '22.x' }}
